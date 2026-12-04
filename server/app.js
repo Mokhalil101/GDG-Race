@@ -2,13 +2,14 @@
 /**
  * GDG Games server: HTTP + Socket.IO, everything mounted under BASE_PATH (default /games).
  *  - /games/launch?t=<station token>  -> cookie + redirect to the game (see server/station.js and the contract)
- *  - /games/race/ , /games/raid/ , /games/kart/ , /games/potato/ , /games/among/ -> big screens (need a station cookie for that game)
+ *  - /games/race/ , /games/raid/ , /games/potato/ , /games/among/ , /games/goal/ -> big screens (need a station cookie for that game)
  *  - /games/<game>/play -> phones (no cookie; they can only join rooms a station created)
- *  - /games/code-man/ , /games/codebreaker/ -> the static builds, behind the same gate
- *  - Socket.IO at /games/socket.io: "/" = GDG Race, "/raid" = Boss Raid, "/kart" = Code Kart Battle,
- *    "/potato" = Hot Potato Code, "/among" = Among Bugs
+ *  - /games/code-man/ , /games/codebreaker/ , /games/debug-arena/ -> the static builds, behind the same gate
+ *  - Socket.IO at /games/socket.io: "/" = GDG Race, "/raid" = Boss Raid, "/potato" = Hot Potato Code,
+ *    "/among" = Among Bugs, "/goal" = GDG Goal Rush
  * createGamesServer() does not listen and never exits the process, so tests can build one per case.
  */
+const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const os = require('os');
@@ -20,15 +21,17 @@ const { Server } = require('socket.io');
 const G = require('../shared/game');
 const { RoomManager } = require('./rooms');
 const { RaidManager, EV: REV, TEAMS } = require('./raid');
-const { KartManager, EV: KEV } = require('./kart');
 const { PotatoManager, EV: PEV } = require('./potato');
 const { AmongManager, EV: AEV } = require('./among');
+const { GoalManager, EV: GEV } = require('./goal');
 const station = require('./station');
+const { ResultReporter, toResultRows } = require('./results');
+const { SOLO_GAMES, TurnBoard, renderTurnPage } = require('./turns');
 const { renderHoldOn } = require('./holdon');
 const { EVT, CONFIG } = G;
 
 const ROOT = path.join(__dirname, '..');
-const PLAYABLE = { race: true, raid: true, kart: true, potato: true, among: true, 'code-man': true, codebreaker: true };
+const PLAYABLE = { race: true, raid: true, potato: true, among: true, goal: true, 'code-man': true, codebreaker: true, 'debug-arena': true };
 // never served from the static game folders
 const MANIFEST_FILES = /^\/(manifest\.webmanifest|manifest\.json|assets\/icons\/[\w.-]+\.(png|svg|ico|webp))$/;
 const STATIC_DENY = /(^|\/)(\.|node_modules(\/|$)|tests?(\/|$)|tools(\/|$)|package(-lock)?\.json$|README|TESTING|.*\.md$|.*\.py$)/i;
@@ -60,8 +63,8 @@ function lanIPs() {
 
 /**
  * @param {object} o
- *  basePath, port, production, publicUrl, stationKey, platformApiUrl, hostSecret (dev only), signInUrl,
- *  codeManDir, codeBreakerDir, fetchImpl, statusTtlMs, raidBank, kartBank, potatoBank, amongBank, random, logger
+ *  basePath, port, production, publicUrl, stationKey, platformApiUrl, platformWebUrl, hostSecret (dev only), signInUrl,
+ *  codeManDir, codeBreakerDir, debugArenaDir, fetchImpl, statusTtlMs, raidBank, potatoBank, amongBank, random, logger
  */
 function createGamesServer(o = {}) {
   const BASE = normBase(o.basePath);
@@ -79,8 +82,16 @@ function createGamesServer(o = {}) {
   const dirs = {
     'code-man': o.codeManDir || path.join(ROOT, '..', 'Code-Man'),
     codebreaker: o.codeBreakerDir || path.join(ROOT, '..', 'CodeBreaker'),
+    'debug-arena': o.debugArenaDir || path.join(ROOT, '..', 'Debug-Arena'),
   };
   const status = new station.StationStatus({ apiUrl: o.platformApiUrl, fetchImpl: o.fetchImpl, ttlMs: o.statusTtlMs || 30000 });
+  // With the platform's web app known, station QR codes open it on the phone, which signs the attendee in and sends
+  // them back with a player pass: players then join as their account and finished rounds are reported.
+  const PLATFORM_WEB = String(o.platformWebUrl || '').replace(/\/+$/, '');
+  const PASSES = !DEV_HOST && !!PLATFORM_WEB;
+  const reporter = new ResultReporter({ apiUrl: o.platformApiUrl, fetchImpl: o.fetchImpl, logger: log });
+  const turns = new TurnBoard();
+  const liveGamesUrl = (evt) => PLATFORM_WEB + '/live/' + encodeURIComponent(evt) + '/games';
   const secretHash = HOST_SECRET ? crypto.createHash('sha256').update(HOST_SECRET).digest() : null;
   const secretOk = (s) => !!secretHash && typeof s === 'string' && s.length <= 200 &&
     crypto.timingSafeEqual(crypto.createHash('sha256').update(s).digest(), secretHash);
@@ -124,7 +135,7 @@ function createGamesServer(o = {}) {
     if (o.forceHttps && req.headers['x-forwarded-proto'] === 'http') return res.redirect(301, 'https://' + req.headers.host + req.originalUrl);
     next();
   });
-  app.get('/healthz', (req, res) => res.json({ ok: true, rooms: rooms.rooms.size, raids: raids.rooms.size, karts: karts.rooms.size, potatoes: potatoes.rooms.size, among: amongs.rooms.size }));
+  app.get('/healthz', (req, res) => res.json({ ok: true, rooms: rooms.rooms.size, raids: raids.rooms.size, potatoes: potatoes.rooms.size, among: amongs.rooms.size, goal: goals.rooms.size }));
   if (BASE) app.get('/', (req, res) => res.redirect(BASE + '/'));
 
   const r = express.Router({ strict: true });
@@ -172,13 +183,20 @@ function createGamesServer(o = {}) {
   r.get('/race/play', page('play.html'));
   r.get('/raid/', gate('raid'), page('raid-host.html'));
   r.get('/raid/play', page('raid-play.html'));
-  r.get('/kart/', gate('kart'), page('kart-host.html'));
-  r.get('/kart/play', page('kart-play.html'));
   r.get('/potato/', gate('potato'), page('potato-host.html'));
   r.get('/potato/play', page('potato-play.html'));
   r.get('/among/', gate('among'), page('among-host.html'));
   r.get('/among/play', page('among-play.html'));
-  for (const game of ['code-man', 'codebreaker']) {
+  r.get('/goal/', gate('goal'), page('goal-host.html'));
+  r.get('/goal/play', page('goal-play.html'));
+  if (PASSES) {
+    for (const game of SOLO_GAMES) {
+      r.get('/' + game + '/claim', (req, res, next) => claimTurn(game, req, res).catch(next));
+      r.get('/' + game + '/index.html', (req, res) => res.redirect(302, BASE + '/' + game + '/'));
+      r.get('/' + game + '/', gate(game), (req, res, next) => sendTurnScreen(game, res).catch(next));
+    }
+  }
+  for (const game of SOLO_GAMES) {
     const serve = express.static(dirs[game], { index: 'index.html', dotfiles: 'ignore', redirect: false });
     // Browsers fetch a web app manifest (and its icons) WITHOUT cookies, so those few public files skip the gate.
     r.use('/' + game + '/', (req, res, next) => (MANIFEST_FILES.test(req.path) ? serve(req, res, next) : next()));
@@ -194,6 +212,49 @@ function createGamesServer(o = {}) {
   app.use(BASE || '/', r);
   app.use((req, res) => res.status(404).type('text').send('Not found'));
 
+  // ---------- solo turns (Code-Man, CodeBreaker) ----------
+  /** The game's own page plus the turn overlay: QR while idle, the player's name and "End turn" while playing. */
+  async function sendTurnScreen(game, res) {
+    const html = await fs.promises.readFile(path.join(dirs[game], 'index.html'), 'utf8');
+    const tags = '<script src="../socket.io/socket.io.js"></script>\n' +
+      '<script src="../station-turn.js" data-game="' + game + '" data-base="' + BASE + '"></script>\n';
+    const page = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, tags + '</body>') : html + tags;
+    res.set('Cache-Control', 'no-cache').type('html').send(page);
+  }
+
+  function turnPage(res, status, view) {
+    res.status(status).set('Cache-Control', 'no-store').type('html').send(renderTurnPage(view));
+  }
+
+  /** The attendee's phone, back from the platform with a player pass: start their turn on the station's screen. */
+  async function claimTurn(game, req, res) {
+    const claim = typeof req.query.c === 'string' ? req.query.c : '';
+    const pass = typeof req.query.p === 'string' ? req.query.p : '';
+    const slot = turns.byClaim(claim);
+    if (!slot || slot.game !== game) {
+      return turnPage(res, 410, { title: 'Scan again', body: 'This QR code was already used. Scan the code on the screen again.' });
+    }
+    const back = liveGamesUrl(slot.evt);
+    const v = station.verifyPlayerPass(pass, KEY, { game, stationId: slot.sub, claim });
+    if (!v.ok) {
+      return turnPage(res, 403, { title: 'Scan again', body: v.reason === 'EXPIRED' ? PASS_EXPIRED : SCAN_TO_JOIN, backUrl: back });
+    }
+    const s = await checkStation(slot.token, game);
+    if (!s.ok) {
+      return turnPage(res, 409, { title: 'Station closed', body: 'This game station is not running right now.', backUrl: back });
+    }
+    if (slot.turn && slot.turn.userId !== v.claims.sub) {
+      return turnPage(res, 409, { title: 'Someone is playing', body: 'Wait for the current turn to finish, then scan the new code.', backUrl: back });
+    }
+    if (!slot.turn) {
+      const turn = turns.start(slot, { userId: v.claims.sub, name: v.claims.name, pass });
+      turnsNs.to('screen:' + slot.sub).emit('turn:start', { turnId: turn.id, name: turn.name });
+    }
+    return turnPage(res, 200, {
+      ok: true, title: "You're on, " + v.claims.name + '!', body: 'Look at the big screen: your game is starting. Your score is saved to your account.', backUrl: back,
+    });
+  }
+
   // ---------- Socket.IO ----------
   const server = http.createServer(app);
   const io = new Server(server, {
@@ -201,26 +262,33 @@ function createGamesServer(o = {}) {
     maxHttpBufferSize: 1e5, pingInterval: 5000, pingTimeout: 8000, serveClient: true,
   });
   const raidNs = io.of('/raid');
-  const kartNs = io.of('/kart');
   const potatoNs = io.of('/potato');
   const amongNs = io.of('/among');
+  const turnsNs = io.of('/turns');
+  const goalNs = io.of('/goal');
   const readStation = (socket, next) => {
     socket.data.stationToken = station.parseCookies(socket.handshake.headers.cookie)[station.COOKIE] || null;
     next();
   };
   io.use(readStation);
   raidNs.use(readStation);
-  kartNs.use(readStation);
   potatoNs.use(readStation);
   amongNs.use(readStation);
+  turnsNs.use(readStation);
+  goalNs.use(readStation);
 
   const rooms = new RoomManager();
   const raids = new RaidManager({ bank: o.raidBank, random: o.random });
-  const karts = new KartManager({ bank: o.kartBank, random: o.random });
   const potatoes = new PotatoManager({ bank: o.potatoBank, random: o.random });
   /** Party games (socket-free rooms on a PartyManager): namespace + manager + events; the station sweep covers them. */
   const amongs = new AmongManager({ bank: o.amongBank, random: o.random });
-  const party = [{ game: 'potato', nsp: potatoNs, mgr: potatoes, EV: PEV }, { game: 'among', nsp: amongNs, mgr: amongs, EV: AEV }];
+  const goals = new GoalManager({ random: o.random });
+  /** Goal Rush moves a ball, so it ticks on its own faster loop (ownTick) instead of the 10 Hz party loop. */
+  const party = [
+    { game: 'potato', nsp: potatoNs, mgr: potatoes, EV: PEV },
+    { game: 'among', nsp: amongNs, mgr: amongs, EV: AEV },
+    { game: 'goal', nsp: goalNs, mgr: goals, EV: GEV, ownTick: true },
+  ];
 
   raids.on('out', (code, { target, event, data, volatile }) => {
     let to;
@@ -258,12 +326,6 @@ function createGamesServer(o = {}) {
         raids.destroy(room.code, 'station-closed');
       }
     }
-    for (const room of [...karts.rooms.values()]) {
-      if (room.station && room.station.sub === sub) {
-        kartNs.to('host:' + room.code).emit(KEV.STATION_CLOSED, { reason });
-        karts.destroy(room.code);
-      }
-    }
     for (const pg of party) {
       for (const room of [...pg.mgr.rooms.values()]) {
         if (room.station && room.station.sub === sub) {
@@ -271,6 +333,10 @@ function createGamesServer(o = {}) {
           pg.mgr.destroy(room.code, 'station-closed');
         }
       }
+    }
+    if (turns.get(sub)) {
+      turnsNs.to('screen:' + sub).emit('turn:closed', { reason });
+      turns.close(sub);
     }
   }
 
@@ -296,9 +362,58 @@ function createGamesServer(o = {}) {
     socket.emit('hello', { mode: DEV_HOST ? 'dev' : 'station', signInUrl: SIGN_IN });
   }
 
-  // ======================= GDG RACE ("/") and CODE KART BATTLE ("/kart") =======================
-  // Both run the race room (Code Kart Battle is a Room subclass), so they share these socket handlers.
-  function bindRaceGame(nsp, mgr, game, extra) {
+  // ---------- players from the platform ----------
+  const SCAN_TO_JOIN = 'Scan the QR code on the screen with your phone to join.';
+  const PASS_EXPIRED = 'Your join link expired. Scan the QR code on the screen again.';
+
+  const stationOf = (claims, token) => ({ sub: claims.sub, evt: claims.evt, token, label: claims.label, by: claims.by });
+
+  /** Where a room's QR code sends phones: the platform when passes are on, otherwise straight to the play page. */
+  function joinUrlFor(game, room, origin) {
+    if (PASSES && room.station && room.station.evt) {
+      return PLATFORM_WEB + '/live/' + encodeURIComponent(room.station.evt) + '/games/join?station=' +
+        encodeURIComponent(room.station.sub) + '&room=' + room.code;
+    }
+    return baseUrlFor(origin) + BASE + '/' + game + '/play?room=' + room.code;
+  }
+
+  /** With passes on, a phone joins only as the account its pass names. Resolves to { ok, name, userId, pass } or an error reply. */
+  function playerIdentity(game, room, data) {
+    if (!PASSES || !room.station) return { ok: true, name: data.name, userId: null, pass: null };
+    const pass = typeof data.pass === 'string' ? data.pass : '';
+    const v = station.verifyPlayerPass(pass, KEY, { game, stationId: room.station.sub, room: room.code });
+    if (v.ok) return { ok: true, name: v.claims.name, userId: v.claims.sub, pass };
+    return { ok: false, code: 'PASS', error: v.reason === 'EXPIRED' ? PASS_EXPIRED : SCAN_TO_JOIN };
+  }
+
+  /** The same account scanning again takes its player back instead of joining twice. */
+  function playerOfUser(room, identity) {
+    if (!identity.userId) return null;
+    const mine = [...room.players.values()].find((p) => p.userId === identity.userId) || null;
+    if (mine) mine.pass = identity.pass;
+    return mine;
+  }
+
+  const remember = (player, identity) => Object.assign(player, { userId: identity.userId, pass: identity.pass });
+
+  function reportFinished(game, room, round) {
+    if (!room.station || !reporter.enabled) return;
+    room.uid = room.uid || crypto.randomBytes(4).toString('hex');
+    const results = toResultRows(round.rows, (playerId) => {
+      const p = room.players.get(playerId);
+      return p ? p.pass : null;
+    });
+    reporter.report({
+      stationId: room.station.sub, stationToken: room.station.token,
+      roundId: [game, room.code, room.uid, round.roundKey].join('-'), results,
+    });
+  }
+  rooms.on('finished', (room, round) => reportFinished('race', room, round));
+  raids.on('finished', (room, round) => reportFinished('raid', room, round));
+  for (const pg of party) pg.mgr.on('finished', (room, round) => reportFinished(pg.game, room, round));
+
+  // ======================= GDG RACE ("/") =======================
+  function bindRaceGame(nsp, mgr, game) {
     function bindHost(socket, room, joinUrl) {
       socket.data.role = 'host';
       socket.data.code = room.code;
@@ -322,6 +437,16 @@ function createGamesServer(o = {}) {
       socket.data.role = 'player'; socket.data.code = room.code; socket.data.playerId = player.id;
       socket.join('room:' + room.code); socket.join('players:' + room.code);
       socket.emit(EVT.CONNECTION_STATUS, { connected: true, hostConnected: room.hostConnected });
+    }
+    function reconnect(socket, room, key, cb) {
+      const res = room.reconnectPlayer(key, socket.id);
+      if (!res.ok) return reply(cb, res);
+      if (res.previousSocketId && res.previousSocketId !== socket.id) {
+        const old = nsp.sockets.get(res.previousSocketId);
+        if (old) { old.data.role = null; old.data.playerId = null; old.emit(EVT.REPLACED, {}); old.leave('room:' + room.code); old.leave('players:' + room.code); }
+      }
+      attachPlayer(socket, room, res.player);
+      reply(cb, Object.assign({ ok: true, player: publicSelf(room, res.player), key: res.player.key, room: room.info() }, res.you ? { you: res.you } : {}));
     }
     function allowSteer(socket) {
       const now = Date.now();
@@ -362,10 +487,10 @@ function createGamesServer(o = {}) {
             }
             if (!room) {
               room = mgr.createRoom(isObj(data.settings) ? data.settings : null);
-              room.station = DEV_HOST ? null : { sub: claims.sub, token: a.token, label: claims.label, by: claims.by };
+              room.station = DEV_HOST ? null : stationOf(claims, a.token);
             }
           }
-          const joinUrl = baseUrlFor(data.origin) + BASE + '/' + game + '/play?room=' + room.code;
+          const joinUrl = joinUrlFor(game, room, data.origin);
           const qr = await bindHost(socket, room, joinUrl);
           reply(cb, { ok: true, token: room.hostToken, joinUrl, qr, room: room.info(), config: { cars: room.cars }, station: room.station ? { label: room.station.label, by: room.station.by } : null });
           socket.emit(EVT.ROOM_CREATED, { code: room.code, joinUrl });
@@ -421,8 +546,13 @@ function createGamesServer(o = {}) {
           const room = mgr.get(data.code);
           if (!room) return reply(cb, { ok: false, code: 'NO_ROOM', error: 'Room not found. Check the code or scan the QR again.' });
           if (socket.data.role) return reply(cb, { ok: false, code: 'ALREADY', error: 'This device is already in a room.' });
-          const res = room.addPlayer({ name: data.name, carId: data.carId, socketId: socket.id });
+          const identity = playerIdentity(game, room, data);
+          if (!identity.ok) return reply(cb, identity);
+          const mine = playerOfUser(room, identity);
+          if (mine) return reconnect(socket, room, mine.key, cb);
+          const res = room.addPlayer({ name: identity.name, carId: data.carId, socketId: socket.id });
           if (!res.ok) return reply(cb, res);
+          remember(res.player, identity);
           attachPlayer(socket, room, res.player);
           reply(cb, { ok: true, player: publicSelf(room, res.player), key: res.player.key, room: room.info() });
         } catch (e) {
@@ -435,14 +565,7 @@ function createGamesServer(o = {}) {
         try {
           const room = isObj(data) ? mgr.get(data.code) : null;
           if (!room) return reply(cb, { ok: false, code: 'NO_ROOM', error: 'Room not found.' });
-          const res = room.reconnectPlayer(data.key, socket.id);
-          if (!res.ok) return reply(cb, res);
-          if (res.previousSocketId && res.previousSocketId !== socket.id) {
-            const old = nsp.sockets.get(res.previousSocketId);
-            if (old) { old.data.role = null; old.data.playerId = null; old.emit(EVT.REPLACED, {}); old.leave('room:' + room.code); old.leave('players:' + room.code); }
-          }
-          attachPlayer(socket, room, res.player);
-          reply(cb, Object.assign({ ok: true, player: publicSelf(room, res.player), room: room.info() }, res.you ? { you: res.you } : {}));
+          reconnect(socket, room, data.key, cb);
         } catch (e) {
           log.error(game + ':reconnect-player', e);
           reply(cb, { ok: false, error: 'Server error.' });
@@ -461,8 +584,6 @@ function createGamesServer(o = {}) {
         room.steer(socket.data.playerId, data.dir);
       });
 
-      if (extra) extra(socket, { playerRoom });
-
       socket.on('disconnect', () => {
         if (socket.data.role === 'host') {
           const room = mgr.get(socket.data.code);
@@ -479,27 +600,6 @@ function createGamesServer(o = {}) {
   }
 
   bindRaceGame(io.of('/'), rooms, 'race');
-
-  // Code Kart Battle: phones also answer item-box questions and fire their item (the room checks it is theirs)
-  function allowKart(socket) { // a few taps per second is plenty
-    const now = Date.now();
-    const b = socket.data.kb || (socket.data.kb = { tokens: 6, at: now });
-    b.tokens = Math.min(6, b.tokens + ((now - b.at) / 1000) * 3); b.at = now;
-    if (b.tokens < 1) return false;
-    b.tokens -= 1; return true;
-  }
-  bindRaceGame(kartNs, karts, 'kart', (socket, h) => {
-    socket.on(KEV.ANSWER, (data, cb) => {
-      const room = h.playerRoom(socket);
-      if (!room || !allowKart(socket)) return reply(cb, { ok: false, error: 'Not in a race.' });
-      reply(cb, room.answer(socket.data.playerId, isObj(data) ? data : {}));
-    });
-    socket.on(KEV.USE, (data, cb) => {
-      const room = h.playerRoom(socket);
-      if (!room || !allowKart(socket)) return reply(cb, { ok: false, error: 'Not in a race.' });
-      reply(cb, room.useItem(socket.data.playerId));
-    });
-  });
 
   // ======================= BOSS RAID ("/raid" namespace) =======================
   function allowRaid(socket) { // small token bucket: phones never need more than a few events per second
@@ -529,12 +629,12 @@ function createGamesServer(o = {}) {
         }
         if (!room) {
           room = raids.createRoom();
-          room.station = DEV_HOST ? null : { sub: a.claims.sub, token: a.token, label: a.claims.label, by: a.claims.by };
+          room.station = DEV_HOST ? null : stationOf(a.claims, a.token);
         }
         socket.data.role = 'host'; socket.data.code = room.code;
         socket.join('room:' + room.code); socket.join('host:' + room.code);
         room.setHostConnected(true);
-        const joinUrl = baseUrlFor(data.origin) + BASE + '/raid/play?room=' + room.code;
+        const joinUrl = joinUrlFor('raid', room, data.origin);
         const qr = await QRCode.toDataURL(joinUrl, { margin: 2, width: 520, errorCorrectionLevel: 'M' });
         reply(cb, {
           ok: true, code: room.code, joinUrl, qr, teams: TEAMS, state: room.state(),
@@ -576,6 +676,16 @@ function createGamesServer(o = {}) {
       socket.data.role = 'player'; socket.data.code = room.code; socket.data.playerId = p.id;
       socket.join('room:' + room.code); socket.join('players:' + room.code);
     }
+    function reconnectRaid(room, key, cb) {
+      const res = room.reconnectPlayer(key, socket.id);
+      if (!res.ok) return reply(cb, res);
+      if (res.previousSocketId && res.previousSocketId !== socket.id) {
+        const old = raidNs.sockets.get(res.previousSocketId);
+        if (old) { old.data.role = null; old.data.playerId = null; old.emit(REV.REPLACED, {}); old.leave('room:' + room.code); old.leave('players:' + room.code); }
+      }
+      attachRaidPlayer(room, res.player);
+      reply(cb, Object.assign({ ok: true, key: res.player.key, code: room.code }, raidPlayerView(room, res.player)));
+    }
 
     socket.on(REV.JOIN, (data, cb) => {
       try {
@@ -583,8 +693,13 @@ function createGamesServer(o = {}) {
         const room = raids.get(data.code);
         if (!room) return reply(cb, { ok: false, code: 'NO_ROOM', error: 'Raid not found. Scan the QR on the big screen again.' });
         if (socket.data.role) return reply(cb, { ok: false, code: 'ALREADY', error: 'This device is already in a raid.' });
-        const res = room.addPlayer({ name: data.name, socketId: socket.id });
+        const identity = playerIdentity('raid', room, data);
+        if (!identity.ok) return reply(cb, identity);
+        const mine = playerOfUser(room, identity);
+        if (mine) return reconnectRaid(room, mine.key, cb);
+        const res = room.addPlayer({ name: identity.name, socketId: socket.id });
         if (!res.ok) return reply(cb, res);
+        remember(res.player, identity);
         attachRaidPlayer(room, res.player);
         reply(cb, Object.assign({ ok: true, key: res.player.key, code: room.code }, raidPlayerView(room, res.player)));
       } catch (e) {
@@ -598,14 +713,7 @@ function createGamesServer(o = {}) {
         if (!isObj(data) || !allowRaid(socket)) return reply(cb, { ok: false, error: 'Bad request.' });
         const room = raids.get(data.code);
         if (!room) return reply(cb, { ok: false, code: 'NO_ROOM', error: 'Raid not found.' });
-        const res = room.reconnectPlayer(data.key, socket.id);
-        if (!res.ok) return reply(cb, res);
-        if (res.previousSocketId && res.previousSocketId !== socket.id) {
-          const old = raidNs.sockets.get(res.previousSocketId);
-          if (old) { old.data.role = null; old.data.playerId = null; old.emit(REV.REPLACED, {}); old.leave('room:' + room.code); old.leave('players:' + room.code); }
-        }
-        attachRaidPlayer(room, res.player);
-        reply(cb, Object.assign({ ok: true, code: room.code }, raidPlayerView(room, res.player)));
+        reconnectRaid(room, data.key, cb);
       } catch (e) {
         log.error('raid:reconnect', e);
         reply(cb, { ok: false, error: 'Server error.' });
@@ -632,7 +740,7 @@ function createGamesServer(o = {}) {
   // ======================= PARTY GAMES (Hot Potato Code "/potato", Among Bugs "/among") =======================
   // Same shape as Boss Raid: a station host creates (or re-opens) its room; host actions re-check the station; phones
   // join / reconnect with a key and only send their own player actions (the room checks what they are allowed to do).
-  function bindPartyGame({ game, nsp, mgr, EV, hostActions, playerActions }) {
+  function bindPartyGame({ game, nsp, mgr, EV, hostActions, playerActions, fastActions = {} }) {
     const NO_ROOM = 'Game not found. Scan the QR on the big screen again.';
     mgr.on('out', (code, { target, event, data, volatile }) => {
       let to;
@@ -647,6 +755,13 @@ function createGamesServer(o = {}) {
       const now = Date.now();
       const b = socket.data.pb || (socket.data.pb = { tokens: 8, at: now });
       b.tokens = Math.min(8, b.tokens + ((now - b.at) / 1000) * 4); b.at = now;
+      if (b.tokens < 1) return false;
+      b.tokens -= 1; return true;
+    };
+    const allowFast = (socket) => { // a joystick streams ~15 updates per second
+      const now = Date.now();
+      const b = socket.data.fb || (socket.data.fb = { tokens: 40, at: now });
+      b.tokens = Math.min(40, b.tokens + ((now - b.at) / 1000) * 30); b.at = now;
       if (b.tokens < 1) return false;
       b.tokens -= 1; return true;
     };
@@ -669,12 +784,12 @@ function createGamesServer(o = {}) {
           }
           if (!room) {
             room = mgr.createRoom();
-            room.station = DEV_HOST ? null : { sub: a.claims.sub, token: a.token, label: a.claims.label, by: a.claims.by };
+            room.station = DEV_HOST ? null : stationOf(a.claims, a.token);
           }
           socket.data.role = 'host'; socket.data.code = room.code;
           socket.join('room:' + room.code); socket.join('host:' + room.code);
           room.setHostConnected(true);
-          const joinUrl = baseUrlFor(data.origin) + BASE + '/' + game + '/play?room=' + room.code;
+          const joinUrl = joinUrlFor(game, room, data.origin);
           const qr = await QRCode.toDataURL(joinUrl, { margin: 2, width: 520, errorCorrectionLevel: 'M' });
           reply(cb, {
             ok: true, code: room.code, joinUrl, qr, state: room.publicView(),
@@ -713,6 +828,16 @@ function createGamesServer(o = {}) {
         socket.data.role = 'player'; socket.data.code = room.code; socket.data.playerId = p.id;
         socket.join('room:' + room.code); socket.join('players:' + room.code);
       }
+      function reconnectParty(room, key, cb) {
+        const res = room.reconnectPlayer(key, socket.id);
+        if (!res.ok) return reply(cb, res);
+        if (res.previousSocketId && res.previousSocketId !== socket.id) {
+          const old = nsp.sockets.get(res.previousSocketId);
+          if (old) { old.data.role = null; old.data.playerId = null; old.emit(EV.REPLACED, {}); old.leave('room:' + room.code); old.leave('players:' + room.code); }
+        }
+        attach(room, res.player);
+        reply(cb, Object.assign({ ok: true, key: res.player.key, code: room.code }, room.youView(res.player)));
+      }
 
       socket.on(EV.JOIN, (data, cb) => {
         try {
@@ -720,8 +845,13 @@ function createGamesServer(o = {}) {
           const room = mgr.get(data.code);
           if (!room) return reply(cb, { ok: false, code: 'NO_ROOM', error: NO_ROOM });
           if (socket.data.role) return reply(cb, { ok: false, code: 'ALREADY', error: 'This device is already in a game.' });
-          const res = room.addPlayer({ name: data.name, socketId: socket.id });
+          const identity = playerIdentity(game, room, data);
+          if (!identity.ok) return reply(cb, identity);
+          const mine = playerOfUser(room, identity);
+          if (mine) return reconnectParty(room, mine.key, cb);
+          const res = room.addPlayer({ name: identity.name, socketId: socket.id, character: data.character });
           if (!res.ok) return reply(cb, res);
+          remember(res.player, identity);
           attach(room, res.player);
           reply(cb, Object.assign({ ok: true, key: res.player.key, code: room.code }, room.youView(res.player)));
         } catch (e) {
@@ -735,24 +865,19 @@ function createGamesServer(o = {}) {
           if (!isObj(data) || !allow(socket)) return reply(cb, { ok: false, error: 'Bad request.' });
           const room = mgr.get(data.code);
           if (!room) return reply(cb, { ok: false, code: 'NO_ROOM', error: 'Game not found.' });
-          const res = room.reconnectPlayer(data.key, socket.id);
-          if (!res.ok) return reply(cb, res);
-          if (res.previousSocketId && res.previousSocketId !== socket.id) {
-            const old = nsp.sockets.get(res.previousSocketId);
-            if (old) { old.data.role = null; old.data.playerId = null; old.emit(EV.REPLACED, {}); old.leave('room:' + room.code); old.leave('players:' + room.code); }
-          }
-          attach(room, res.player);
-          reply(cb, Object.assign({ ok: true, code: room.code }, room.youView(res.player)));
+          reconnectParty(room, data.key, cb);
         } catch (e) {
           log.error(game + ':reconnect', e);
           reply(cb, { ok: false, error: 'Server error.' });
         }
       });
 
-      for (const [event, fn] of Object.entries(playerActions)) {
+      const actions = Object.entries(playerActions).map(([event, fn]) => [event, fn, allow])
+        .concat(Object.entries(fastActions).map(([event, fn]) => [event, fn, allowFast]));
+      for (const [event, fn, rate] of actions) {
         socket.on(event, (data, cb) => {
           try {
-            if (socket.data.role !== 'player' || !allow(socket)) return reply(cb, { ok: false, error: 'Not in a game.' });
+            if (socket.data.role !== 'player' || !rate(socket)) return reply(cb, { ok: false, error: 'Not in a game.' });
             const room = mgr.get(socket.data.code);
             if (!room) return reply(cb, { ok: false, error: 'Not in a game.' });
             reply(cb, fn(room, socket.data.playerId, isObj(data) ? data : {}));
@@ -793,6 +918,62 @@ function createGamesServer(o = {}) {
       [AEV.VOTE]: (rm, pid, d) => rm.vote(pid, d),
     },
   });
+  bindPartyGame({
+    game: 'goal', nsp: goalNs, mgr: goals, EV: GEV,
+    hostActions: { [GEV.START]: (rm) => rm.start(), [GEV.PAUSE]: (rm) => rm.pause(), [GEV.END]: (rm) => rm.end() },
+    playerActions: { [GEV.PICK]: (rm, pid, d) => rm.pick(pid, d), [GEV.LEAVE]: (rm, pid) => rm.leave(pid) },
+    fastActions: { [GEV.INPUT]: (rm, pid, d) => rm.input(pid, d), [GEV.KICK]: (rm, pid, d) => rm.kick(pid, d) },
+  });
+
+  // ======================= SOLO TURNS ("/turns" namespace, station screens of Code-Man and CodeBreaker) =======================
+  async function waitingView(slot) {
+    const joinUrl = PLATFORM_WEB + '/live/' + encodeURIComponent(slot.evt) + '/games/join?station=' +
+      encodeURIComponent(slot.sub) + '&claim=' + slot.claim;
+    const qr = await QRCode.toDataURL(joinUrl, { margin: 2, width: 520, errorCorrectionLevel: 'M' });
+    return { ok: true, state: 'waiting', joinUrl, qr, label: slot.label };
+  }
+  const playingView = (slot) => ({ ok: true, state: 'playing', turnId: slot.turn.id, name: slot.turn.name, label: slot.label });
+
+  turnsNs.on('connection', (socket) => {
+    const screenSlot = () => (socket.data.turnSub ? turns.get(socket.data.turnSub) : null);
+
+    socket.on('turn:screen', async (data, cb) => {
+      try {
+        const game = isObj(data) ? data.game : null;
+        if (!PASSES || !SOLO_GAMES.includes(game)) return reply(cb, { ok: false, error: 'Turns are not available.' });
+        const a = await hostAuth(socket, game);
+        if (!a.ok) return reply(cb, a);
+        const slot = turns.open({ sub: a.claims.sub, evt: a.claims.evt, game, label: a.claims.label, token: a.token });
+        socket.data.turnSub = slot.sub;
+        socket.join('screen:' + slot.sub);
+        reply(cb, slot.turn ? playingView(slot) : await waitingView(slot));
+      } catch (e) {
+        log.error('turn:screen', e);
+        reply(cb, { ok: false, error: 'Server error. Reload the page.' });
+      }
+    });
+
+    /** Run over (with a result) or staff ended the turn (without): back to the QR code for the next person. */
+    async function endTurn(data, cb, withResult) {
+      try {
+        const slot = screenSlot();
+        if (!slot || !isObj(data)) return reply(cb, { ok: false, error: 'Not a station screen.' });
+        const turn = turns.end(slot, String(data.turnId || ''));
+        if (turn && withResult) {
+          const results = toResultRows([{ playerId: turn.id, rank: null, score: data.score, durationMs: data.durationMs, outcome: data.outcome }], () => turn.pass);
+          reporter.report({ stationId: slot.sub, stationToken: slot.token, roundId: slot.game + '-turn-' + turn.id, results });
+        }
+        const view = slot.turn ? playingView(slot) : await waitingView(slot);
+        reply(cb, view);
+        socket.to('screen:' + slot.sub).emit(view.state === 'playing' ? 'turn:start' : 'turn:waiting', view);
+      } catch (e) {
+        log.error('turn:end', e);
+        reply(cb, { ok: false, error: 'Server error.' });
+      }
+    }
+    socket.on('turn:result', (data, cb) => endTurn(data, cb, true));
+    socket.on('turn:end', (data, cb) => endTurn(data, cb, false));
+  });
 
   // ---------- loops ----------
   const timers = [];
@@ -803,7 +984,6 @@ function createGamesServer(o = {}) {
       const dt = Math.min(0.1, Number(now - last) / 1e9);
       last = now;
       try { rooms.tickAll(dt); } catch (e) { log.error('tick error', e); }
-      try { karts.tickAll(dt); } catch (e) { log.error('kart tick error', e); }
     }, Math.round(1000 / CONFIG.SIM_HZ)));
     let lastR = process.hrtime.bigint();
     timers.push(setInterval(() => {
@@ -811,18 +991,26 @@ function createGamesServer(o = {}) {
       const dt = Math.min(0.5, Number(now - lastR) / 1e9);
       lastR = now;
       try { raids.tickAll(dt); } catch (e) { log.error('raid tick error', e); }
-      for (const pg of party) { try { pg.mgr.tickAll(dt); } catch (e) { log.error(pg.game + ' tick error', e); } }
+      for (const pg of party) { if (pg.ownTick) continue; try { pg.mgr.tickAll(dt); } catch (e) { log.error(pg.game + ' tick error', e); } }
     }, 100));
-    timers.push(setInterval(() => { rooms.cleanup(); raids.cleanup(); karts.cleanup(); party.forEach((pg) => pg.mgr.cleanup()); }, 60000));
+    let lastG = process.hrtime.bigint();
+    timers.push(setInterval(() => {
+      const now = process.hrtime.bigint();
+      const dt = Math.min(0.1, Number(now - lastG) / 1e9);
+      lastG = now;
+      try { goals.tickAll(dt); } catch (e) { log.error('goal tick error', e); }
+    }, 33));
+    timers.push(setInterval(() => { rooms.cleanup(); raids.cleanup(); party.forEach((pg) => pg.mgr.cleanup()); }, 60000));
     timers.push(setInterval(sweepStations, o.sweepMs || 30000));
   }
   /** Every 30 s: is each station that owns a room still open? (Stop on the platform ends the room.) */
   async function sweepStations() {
     if (DEV_HOST) return;
     const seen = new Map();
-    const all = [...rooms.rooms.values(), ...raids.rooms.values(), ...karts.rooms.values()];
+    const all = [...rooms.rooms.values(), ...raids.rooms.values()];
     for (const pg of party) all.push(...pg.mgr.rooms.values());
     for (const room of all) if (room.station) seen.set(room.station.sub, room.station.token);
+    for (const slot of turns.slots.values()) seen.set(slot.sub, slot.token);
     for (const [sub, token] of seen) {
       try {
         const v = station.verifyToken(token, KEY);
@@ -834,7 +1022,7 @@ function createGamesServer(o = {}) {
   }
   function stop() { timers.splice(0).forEach(clearInterval); io.close(); server.close(); }
 
-  return { app, server, io, rooms, raids, karts, potatoes, amongs, status, start, stop, sweepStations, endStation, lanIPs, config: { BASE, DEV_HOST, HOST_SECRET, PROD, PUBLIC_ORIGIN } };
+  return { app, server, io, rooms, raids, potatoes, amongs, goals, status, start, stop, sweepStations, endStation, lanIPs, config: { BASE, DEV_HOST, HOST_SECRET, PROD, PUBLIC_ORIGIN } };
 }
 
 module.exports = { createGamesServer, normBase, lanIPs };

@@ -11,7 +11,7 @@ const cookie = (t) => 'gdg_station=' + t;
 test('gating: game pages without a station -> 403 Hold on; phones and shared assets are open', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  for (const p of ['/games/raid/', '/games/race/', '/games/code-man/', '/games/code-man/index.html', '/games/codebreaker/', '/games/codebreaker/data/questions.json', '/games/', '/games/kart/']) {
+  for (const p of ['/games/raid/', '/games/race/', '/games/code-man/', '/games/code-man/index.html', '/games/codebreaker/', '/games/codebreaker/data/questions.json', '/games/debug-arena/', '/games/debug-arena/src/game.js', '/games/']) {
     const r = await get(s.base, p);
     assert.equal(r.status, 403, p);
     const html = await r.text();
@@ -51,6 +51,12 @@ test('gating: cookie must match the game and the station must be open', async (t
   const cb = cookie(tok('codebreaker'));
   assert.equal((await get(s.base, '/games/codebreaker/data/questions.json', cb)).status, 200);
   assert.equal((await get(s.base, '/games/codebreaker/node_modules/x/index.js', cb)).status, 404);
+  const da = cookie(tok('debug-arena'));
+  assert.match(await (await get(s.base, '/games/debug-arena/', da)).text(), /DEBUG ARENA/);
+  assert.equal((await get(s.base, '/games/debug-arena/src/game.js', da)).status, 200);
+  assert.equal((await get(s.base, '/games/debug-arena/tests/logic.test.js', da)).status, 404);
+  assert.equal((await get(s.base, '/games/debug-arena/package.json', da)).status, 404);
+  assert.equal((await get(s.base, '/games/debug-arena/', cm)).status, 403, 'a Code-Man station cannot open Debug Arena');
   // bad signature / expired cookies
   assert.equal((await get(s.base, '/games/raid/', cookie(signToken({ sub: SUB, game: 'raid' }, KEY + 'nope')))).status, 403);
   const old = await get(s.base, '/games/raid/', cookie(tok('raid', {}, { now: Date.now() - 48 * 3600e3 })));

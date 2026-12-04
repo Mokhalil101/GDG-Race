@@ -51,6 +51,7 @@ class PartyManager extends EventEmitter {
     const code = this._newCode();
     const room = new this.RoomClass(Object.assign({ code }, this.roomOptions, opts));
     room.on('out', (msg) => this.emit('out', code, msg));
+    room.on('finished', (round) => this.emit('finished', room, round));
     this.rooms.set(code, room);
     return room;
   }

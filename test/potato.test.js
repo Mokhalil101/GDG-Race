@@ -286,7 +286,7 @@ test('potato pages: big screen needs a potato station; phone page and assets are
   const ck = (game) => 'gdg_station=' + signToken({ sub: SUB, game, evt: 'e', day: 1, label: 'Booth 6', by: 'Mona' }, KEY);
   const none = await get(s.base, '/games/potato/');
   assert.equal(none.status, 403); assert.match(await none.text(), /Hold on!/);
-  assert.equal((await get(s.base, '/games/potato/', ck('kart'))).status, 403, 'a kart station cannot open Hot Potato');
+  assert.equal((await get(s.base, '/games/potato/', ck('raid'))).status, 403, 'a Boss Raid station cannot open Hot Potato');
   const ok = await get(s.base, '/games/potato/', ck('potato'));
   assert.equal(ok.status, 200); assert.match(await ok.text(), /HOT POTATO/);
   const phone = await get(s.base, '/games/potato/play?room=ABCD');

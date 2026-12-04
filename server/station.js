@@ -11,8 +11,9 @@ const crypto = require('crypto');
 const ISSUER = 'gdg-platform';
 const AUDIENCE = 'gdg-games';
 const COOKIE = 'gdg_station';
-const GAMES = ['code-man', 'codebreaker', 'race', 'kart', 'among', 'raid', 'potato'];
+const GAMES = ['code-man', 'codebreaker', 'debug-arena', 'race', 'among', 'raid', 'potato', 'goal'];
 const CLOCK_SKEW_SEC = 30;
+const PLAYER_TYP = 'player';
 
 function b64urlJson(part) {
   return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
@@ -22,7 +23,7 @@ function b64urlJson(part) {
  * @returns {{ok:true, claims:object} | {ok:false, reason:string}}
  * reason: MALFORMED | ALG | SIGNATURE | ISSUER | AUDIENCE | NOT_YET | EXPIRED | GAME | CLAIMS
  */
-function verifyToken(token, key, { game = null, now = Date.now() } = {}) {
+function verifyToken(token, key, { game = null, now = Date.now(), kind = 'station' } = {}) {
   if (!key) return { ok: false, reason: 'NO_KEY' };
   if (typeof token !== 'string' || token.length > 4096) return { ok: false, reason: 'MALFORMED' };
   const parts = token.split('.');
@@ -43,7 +44,25 @@ function verifyToken(token, key, { game = null, now = Date.now() } = {}) {
   if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 64) return { ok: false, reason: 'CLAIMS' };
   if (!GAMES.includes(claims.game)) return { ok: false, reason: 'GAME' };
   if (game && claims.game !== game) return { ok: false, reason: 'GAME' };
+  // a player pass is signed with the same key: it must never open a station, and a station token never joins a player
+  if ((claims.typ === PLAYER_TYP) !== (kind === 'player')) return { ok: false, reason: 'KIND' };
   return { ok: true, claims };
+}
+
+/**
+ * A player pass from the platform: the signed-in attendee who scanned this station's QR.
+ * `room` (multiplayer) or `claim` (solo turn) must be the one the pass was issued for.
+ * @returns {{ok:true, claims:object} | {ok:false, reason:string}}
+ */
+function verifyPlayerPass(token, key, { game, stationId, room = null, claim = null, now = Date.now() }) {
+  const v = verifyToken(token, key, { game, now, kind: 'player' });
+  if (!v.ok) return v;
+  const c = v.claims;
+  if (c.stn !== stationId) return { ok: false, reason: 'STATION' };
+  if (room != null && String(c.room || '').toUpperCase() !== String(room).toUpperCase()) return { ok: false, reason: 'ROOM' };
+  if (claim != null && c.claim !== claim) return { ok: false, reason: 'CLAIM' };
+  if (typeof c.name !== 'string' || !c.name.trim()) return { ok: false, reason: 'CLAIMS' };
+  return v;
 }
 
 /** Signs a station token. Used by the tests and the local dev minting script; the platform signs the real ones. */
@@ -131,5 +150,5 @@ class StationStatus {
 }
 
 module.exports = {
-  ISSUER, AUDIENCE, COOKIE, GAMES, verifyToken, signToken, parseCookies, stationCookie, clearStationCookie, StationStatus,
+  ISSUER, AUDIENCE, COOKIE, GAMES, PLAYER_TYP, verifyToken, verifyPlayerPass, signToken, parseCookies, stationCookie, clearStationCookie, StationStatus,
 };

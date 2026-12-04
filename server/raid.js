@@ -395,6 +395,11 @@ class RaidRoom extends EventEmitter {
       });
     });
     this.touch();
+    this.finishCount = (this.finishCount || 0) + 1;
+    this.emit('finished', {
+      roundKey: 'g' + this.finishCount,
+      rows: ranked.map((p, i) => ({ playerId: p.id, rank: i + 1, score: Math.round(p.damage), durationMs: null, outcome })),
+    });
   }
 
   _flushHits() {
@@ -456,6 +461,7 @@ class RaidManager extends EventEmitter {
     const code = this._newCode();
     const room = new RaidRoom({ code, bank: this.bank, random: this.random, config: opts.config });
     room.on('out', (msg) => this.emit('out', code, msg));
+    room.on('finished', (round) => this.emit('finished', room, round));
     this.rooms.set(code, room);
     return room;
   }

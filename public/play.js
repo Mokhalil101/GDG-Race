@@ -82,7 +82,7 @@
   $('join').addEventListener('click', function () {
     var name = $('name').value.trim(), code = $('code').value.trim().toUpperCase();
     $('join').disabled = true; msg('Joining…', true);
-    socket.emit(EVT.JOIN_ROOM, { code: code, name: name, carId: selectedCar }, function (res) {
+    socket.emit(EVT.JOIN_ROOM, { code: code, name: name, carId: selectedCar, pass: window.GDG_PASS }, function (res) {
       if (!res || !res.ok) {
         msg((res && res.error) || 'Could not join.');
         if (res && (res.code === 'CAR_TAKEN' || res.code === 'RACE_STARTED' || res.code === 'ROOM_FULL')) loadRoomInfo();

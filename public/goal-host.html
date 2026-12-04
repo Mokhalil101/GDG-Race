@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>GDG Goal Rush - Big screen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../station.css">
+<link rel="stylesheet" href="../goal.css">
+</head>
+<body class="goal-body">
+<div id="gstage">
+  <!-- station missing / closed -->
+  <section id="s-hold" class="scr hidden">
+    <div class="holdon" id="holdon" data-variant="locked">
+      <div class="lock-mascot" aria-hidden="true"><div class="lock-bob"><div class="shackle"></div><div class="shackle-in"></div>
+        <div class="lock-body"><span class="eye l"></span><span class="eye r"></span><span class="glint l"></span><span class="glint r"></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span></div></div></div>
+      <section class="holdon-copy">
+        <h1 class="holdon-title" id="holdon-title">Hold on!</h1>
+        <p class="holdon-lead" id="holdon-lead">Connecting to the game station…</p>
+        <p class="holdon-body" id="holdon-body"></p>
+        <form id="dev-form" class="holdon-dev hidden" autocomplete="off">
+          <span class="tag">DEVELOPMENT ONLY · NO STATION KEY ON THIS SERVER</span>
+          <input id="dev-secret" type="password" placeholder="Dev host key" aria-label="Dev host key">
+          <button class="btn go" type="submit">Open Goal Rush</button>
+        </form>
+        <p id="hold-err" class="holdon-err" role="alert"></p>
+      </section>
+    </div>
+  </section>
+
+  <div class="g-brand hidden" id="brand">
+    <span class="g-pill"><span class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>GDG Goal Rush</span>
+    <span class="g-streak hidden" id="streak">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1B1340" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg>
+      <span id="streak-t"></span>
+    </span>
+  </div>
+
+  <!-- lobby -->
+  <section id="s-lobby" class="scr hidden" aria-label="Goal Rush lobby">
+    <h1 class="g-lobby-title ol5">GOAL RUSH <span>1v1</span></h1>
+    <div class="g-join">
+      <div class="how">Scan, pick your player, join the queue!</div>
+      <div class="qr"><img id="qr" alt="QR code to join GDG Goal Rush"></div>
+      <div class="code-lbl">ROOM CODE</div>
+      <div class="code" id="l-code">----</div>
+      <div class="url" id="l-url"></div>
+    </div>
+    <div class="g-lobby-right">
+      <div class="g-rules">
+        <div class="g-rule"><b>Your phone is the pad</b>Joystick to run. Tap KICK to pass, hold it for a power shot.</div>
+        <div class="g-rule"><b>First to 3 or 90 s</b>A draw goes to a golden goal: next goal wins.</div>
+        <div class="g-rule"><b>Winner stays on</b>Win 3 in a row and you retire unbeaten.</div>
+      </div>
+      <div class="g-roster" aria-live="polite">
+        <h2>In the queue <span id="l-count">0</span></h2>
+        <div class="g-squad" id="l-squad"></div>
+      </div>
+      <div class="g-start">
+        <button class="btn go" id="b-start">KICK OFF!</button>
+        <span class="hint" id="l-hint">Matches start as soon as two players are in.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- match -->
+  <section id="s-game" class="scr hidden" aria-label="Goal Rush match">
+    <div class="g-score" id="score">
+      <div class="g-board">
+        <div class="g-side a"><span class="nm" id="sa-name">—</span><span class="hd" id="sa-hd"></span></div>
+        <div class="g-nums"><b id="sa">0</b><span>–</span><b id="sb">0</b></div>
+        <div class="g-side b"><span class="hd" id="sb-hd"></span><span class="nm" id="sb-name">—</span></div>
+      </div>
+      <div class="g-clock" id="clock">1:30</div>
+    </div>
+    <div class="g-next" id="next">
+      <img id="qr2" alt="QR code to join the queue">
+      <div class="col">
+        <div class="k">NEXT UP</div>
+        <div id="next-list"></div>
+        <div class="sub" id="next-sub">Scan to join</div>
+      </div>
+    </div>
+    <div class="g-pitch" id="pitch" aria-hidden="true">
+      <div class="g-net l"></div><div class="g-net r"></div>
+      <div class="g-grass"><i class="edge"></i><i class="half"></i><i class="circ"></i><i class="box l"></i><i class="box r"></i></div>
+      <div id="trail"></div>
+      <div class="g-player" id="pa"><div class="halo"></div><div class="fig"></div><span class="tag" id="pa-tag"></span></div>
+      <div class="g-player" id="pb"><div class="halo"></div><div class="fig"></div><span class="tag" id="pb-tag"></span></div>
+      <div class="g-ball" id="ball"><b></b></div>
+    </div>
+    <div class="g-dim hidden" id="dim"></div>
+    <div class="g-over hidden" id="over" aria-live="assertive"></div>
+    <div class="g-wait hidden" id="wait" aria-live="polite">
+      <div class="fig" id="wait-fig"></div>
+      <div><h2 id="wait-h">Waiting for a challenger</h2><p id="wait-p">Scan the QR code to play.</p></div>
+    </div>
+  </section>
+
+  <!-- full time -->
+  <section id="s-ft" class="scr hidden" aria-label="Full time">
+    <div class="g-ft-title ol5">FULL TIME</div>
+    <div class="g-ft">
+      <div class="g-champ">
+        <div class="badge" id="ft-badge">CHAMPION</div>
+        <div class="fig" id="ft-fig"></div>
+        <div class="nm" id="ft-name">—</div>
+        <div class="as" id="ft-as"></div>
+        <div class="meta" id="ft-meta"></div>
+        <div class="g-dots" id="ft-dots"></div>
+      </div>
+      <div class="g-ft-right">
+        <div class="g-board">
+          <div class="g-side a"><span class="nm" id="fa-name">—</span></div>
+          <div class="g-nums"><b id="fa">0</b><span>–</span><b id="fb">0</b></div>
+          <div class="g-side b"><span class="nm" id="fb-name">—</span></div>
+        </div>
+        <div class="g-ft-line" id="ft-line"></div>
+        <div class="g-saved hidden" id="ft-saved">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFF6E0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>
+          Win saved to the Goal Rush leaderboard
+        </div>
+      </div>
+    </div>
+    <div class="g-upnext" id="ft-next"></div>
+  </section>
+
+  <nav class="dock hidden" id="dock" aria-label="Station controls">
+    <button class="btn small go" data-act="start">Kick off (Space)</button>
+    <button class="btn small warn" data-act="pause"><span id="pause-lbl">Pause</span> (P)</button>
+    <button class="btn small danger" data-act="end">Stop (E)</button>
+    <button class="btn small" data-act="mute">Sound: <span id="mute-lbl">on</span></button>
+    <button class="btn small" data-act="fullscreen">Full screen (F)</button>
+  </nav>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="conn-bad hidden" id="conn">Reconnecting…</div>
+</div>
+<script src="../socket.io/socket.io.js"></script>
+<script src="../goal-chars.js"></script>
+<script src="../goal-host.js"></script>
+</body>
+</html>

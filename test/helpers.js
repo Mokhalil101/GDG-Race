@@ -34,6 +34,7 @@ async function startServer(opts = {}) {
     stationKey: KEY, platformApiUrl: 'http://platform.test', fetchImpl, production: false,
     codeManDir: tmpGame({ 'index.html': '<!doctype html><title>CODE MAN</title><link rel="manifest" href="manifest.webmanifest">', 'manifest.webmanifest': '{"start_url":"./index.html"}', 'package.json': '{}', 'tests/a.js': '1' }),
     codeBreakerDir: tmpGame({ 'index.html': '<!doctype html><title>CODEBREAKER</title>', 'data/questions.json': '[]', 'node_modules/x/index.js': 'x' }),
+    debugArenaDir: tmpGame({ 'index.html': '<!doctype html><title>DEBUG ARENA</title><body></body>', 'src/game.js': '1', 'tests/logic.test.js': '1', 'package.json': '{}' }),
     logger: { error() {}, warn() {}, log() {} },
   }, opts.server));
   await new Promise((r) => g.server.listen(0, '127.0.0.1', r));

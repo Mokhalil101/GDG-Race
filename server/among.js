@@ -577,6 +577,14 @@ class AmongRoom extends EventEmitter {
     }
     this._allYou();
     this.touch();
+    this.finishCount = (this.finishCount || 0) + 1;
+    this.emit('finished', {
+      roundKey: 'g' + this.finishCount,
+      rows: this.inGame().map((p) => ({
+        playerId: p.id, rank: null, score: p.fixes,
+        durationMs: null, outcome: !winner ? 'ended' : winner === (p.role === 'bug' ? 'bugs' : 'crew') ? 'won' : 'lost',
+      })),
+    });
   }
 
   // ---------- clock ----------

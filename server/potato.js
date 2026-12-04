@@ -333,6 +333,14 @@ class PotatoRoom extends EventEmitter {
     });
     this._allYou();
     this.touch();
+    this.finishCount = (this.finishCount || 0) + 1;
+    this.emit('finished', {
+      roundKey: 'g' + this.finishCount,
+      rows: ranked.map((p, i) => ({
+        playerId: p.id, rank: i + 1, score: p.passes, durationMs: null,
+        outcome: this.winnerId === p.id ? 'winner' : p.out ? 'out' : this.outcome,
+      })),
+    });
   }
 
   // ---------- answers ----------

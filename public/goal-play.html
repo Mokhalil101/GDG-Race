@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1B1340">
+<meta name="robots" content="noindex">
+<title>GDG Goal Rush</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../goal.css">
+</head>
+<body class="goal-body">
+<!-- pick your player (join, or change player while in the queue) -->
+<main id="v-pick" class="gp">
+  <div class="gp-head">
+    <span class="gp-chip"><span class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>GDG Goal Rush</span>
+    <span class="gp-who" id="pk-who"></span>
+  </div>
+  <h1 class="gp-title ol3">Pick your player</h1>
+  <form id="join-form" autocomplete="off" class="gp-scroll">
+    <div class="gp-preview" aria-live="polite">
+      <div class="ring"><div class="fig" id="pk-fig"></div></div>
+      <div><b id="pk-name">Bolt</b><span id="pk-line"></span></div>
+    </div>
+    <div class="gp-grid" id="pk-grid" role="group" aria-label="Players"></div>
+    <p class="gp-note">Just for looks: every player runs and kicks the same.</p>
+    <div class="gp-fields" id="pk-fields">
+      <label>Room <input id="r-code" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABCD" inputmode="text"></label>
+      <label>Your name <input id="r-name" maxlength="16" autocomplete="nickname" placeholder="Your name"></label>
+    </div>
+    <p class="gp-msg" id="join-msg" role="status"></p>
+    <button class="gp-main" id="join-btn" type="submit">Join the queue</button>
+    <button class="gp-ghost hidden" id="pk-back" type="button">Keep my player</button>
+  </form>
+</main>
+
+<!-- in the queue -->
+<main id="v-queue" class="gp hidden">
+  <div class="gp-head">
+    <span class="gp-chip"><span class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>GDG Goal Rush</span>
+    <span class="gp-who" id="q-stats"></span>
+  </div>
+  <div class="gp-scroll" id="q-body"></div>
+  <div class="gp-buzz" id="q-buzz">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#d9d0ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M3 9v6M21 9v6"/></svg>
+    Keep this screen open. It buzzes when it's your turn.
+  </div>
+  <div class="gp-row">
+    <button class="gp-ghost" id="q-change" type="button">Change player</button>
+    <button class="gp-ghost" id="q-leave" type="button">Leave the queue</button>
+  </div>
+</main>
+
+<!-- on the pitch -->
+<main id="v-play" class="gp blue hidden">
+  <div class="gp-top">
+    <span class="gp-chip"><span class="hd" id="p-hd"></span><span id="p-chip">Bolt · Blue</span></span>
+    <span class="gp-sc" aria-live="off"><span id="p-sa">0</span><i>–</i><span id="p-sb">0</span><em id="p-clock">1:30</em></span>
+  </div>
+  <div class="gp-mid" id="p-mid" aria-live="polite"></div>
+  <div class="gp-deck" id="deck">
+    <div class="gp-ctl">
+      <div class="gp-joy" id="joy" role="application" aria-label="Joystick: drag to move">
+        <i class="arr u"></i><i class="arr d"></i><i class="arr l"></i><i class="arr r"></i>
+        <div class="knob" id="knob"></div>
+      </div>
+      <span>Drag to move</span>
+    </div>
+    <div class="gp-ctl">
+      <div class="gp-kickwrap" id="kickwrap"><button class="gp-kick" id="kick" type="button">KICK</button></div>
+      <span>Tap · hold for power</span>
+    </div>
+  </div>
+</main>
+<div class="gp-conn hidden" id="p-conn">Reconnecting…</div>
+
+<script src="../socket.io/socket.io.js"></script>
+<script src="../player-pass.js"></script>
+<script src="../goal-chars.js"></script>
+<script src="../goal-play.js"></script>
+</body>
+</html>

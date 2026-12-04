@@ -31,7 +31,7 @@
     if (!name) return msg('Pick a name.');
     if (!online) return msg('Connecting… try again in a second.');
     $('join-btn').disabled = true;
-    socket.emit('potato:join', { code: code, name: name }, function (res) {
+    socket.emit('potato:join', { code: code, name: name, pass: window.GDG_PASS }, function (res) {
       $('join-btn').disabled = false;
       if (!res || !res.ok) return msg((res && res.error) || 'Could not join.');
       try { localStorage.setItem('gdg_name', name); } catch (e) { /* ignore */ }

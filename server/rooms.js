@@ -18,7 +18,7 @@ const fail = (code, message) => ({ ok: false, code, error: message });
 
 class Room extends EventEmitter {
   /**
-   * cars / maxPlayers / defaults let other race-based games (Code Kart Battle) reuse this room with their own grid.
+   * cars / maxPlayers / defaults let another race-based game reuse this room with its own grid.
    */
   constructor({ id, code, hostToken, settings, cars, maxPlayers, defaults }) {
     super();
@@ -45,7 +45,7 @@ class Room extends EventEmitter {
     if (settings) this.updateSettings(settings);
   }
 
-  // ---------- hooks (overridden by Code Kart Battle) ----------
+  // ---------- hooks (a subclass may override these) ----------
   /** Put a player's car back on its grid slot. */
   _resetCar(p) { sim.resetCar(p.car, p.carId); }
   /** One physics step for every car; `events` collects what the big screen should animate. */
@@ -346,6 +346,13 @@ class Room extends EventEmitter {
     this.history.push({ raceId: this.race.id, endedAt: Date.now(), reason, results: this.results });
     this.status = STATUS.FINISHED;
     this.out('all', EVT.RACE_FINISHED, { raceId: this.race.id, reason, results: this.results });
+    this.emit('finished', {
+      roundKey: this.race.id,
+      rows: this.results.map((r) => ({
+        playerId: r.playerId, rank: r.finishPosition, score: null,
+        durationMs: r.finishTime == null ? null : Math.round(r.finishTime * 1000), outcome: r.resultStatus,
+      })),
+    });
     this.broadcastRoom();
     this.out('all', EVT.LEADERBOARD_UPDATE, this.leaderboard());
     this.touch();
@@ -466,6 +473,7 @@ class RoomManager extends EventEmitter {
       hostToken: crypto.randomBytes(24).toString('hex'), settings,
     }));
     room.on('out', (msg) => this.emit('out', code, msg));
+    room.on('finished', (round) => this.emit('finished', room, round));
     this.rooms.set(code, room);
     return room;
   }
