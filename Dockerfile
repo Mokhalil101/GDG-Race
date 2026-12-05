@@ -1,6 +1,6 @@
-# GDG Games server (GDG Race, Boss Raid + the static Code-Man and CodeBreaker builds), served under /games.
-# Build context is the parent "game" folder so the two static games can be copied in:
-#   docker build -f GDG-Race/Dockerfile -t gdg-games .        (run from E:\gdg\game)
+# GDG Games server (GDG Race, Boss Raid, Hot Potato, Among Bugs, Goal Rush + Code-Man, CodeBreaker, Debug Arena), served under /games.
+# Build context is the parent "Games" folder so the three static games can be copied in:
+#   docker build -f GDG-Race/Dockerfile -t gdg-games .        (run from the Games folder)
 # or via docker-compose (service "games").
 FROM node:22-alpine
 
@@ -8,7 +8,8 @@ ENV NODE_ENV=production \
     PORT=3000 \
     BASE_PATH=/games \
     CODEMAN_DIR=/srv/Code-Man \
-    CODEBREAKER_DIR=/srv/CodeBreaker
+    CODEBREAKER_DIR=/srv/CodeBreaker \
+    DEBUGARENA_DIR=/srv/Debug-Arena
 
 WORKDIR /srv/GDG-Race
 COPY GDG-Race/package.json GDG-Race/package-lock.json ./
@@ -28,6 +29,9 @@ COPY Code-Man/src /srv/Code-Man/src
 COPY Code-Man/styles /srv/Code-Man/styles
 COPY CodeBreaker/index.html /srv/CodeBreaker/
 COPY CodeBreaker/data /srv/CodeBreaker/data
+COPY Debug-Arena/index.html Debug-Arena/manifest.webmanifest /srv/Debug-Arena/
+COPY Debug-Arena/src /srv/Debug-Arena/src
+COPY Debug-Arena/styles /srv/Debug-Arena/styles
 
 USER node
 EXPOSE 3000
